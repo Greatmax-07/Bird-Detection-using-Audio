@@ -41,6 +41,7 @@ dependencies:
   path_provider: ^2.1.6
   intl: ^0.20.3
   audioplayers: ^6.8.1
+  flutter_litert: 3.9.4
 
 dev_dependencies:
   flutter_test:
@@ -63,6 +64,13 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+
+  assets:
+    - assets/models/birdnet_v2.4_dual_output_fp32.tflite
+    - assets/models/segment_head.tflite
+    - assets/models/label_map.json
+    - assets/models/model_meta.json
+    - assets/models/birdnet_mapping.json
 
   # To add assets to your application, add an assets section, like this:
   # assets:

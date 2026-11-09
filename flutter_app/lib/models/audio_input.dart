@@ -1,11 +1,25 @@
 import 'dart:typed_data';
 
 class AudioInput {
-  const AudioInput({required this.filename, this.path, this.bytes});
+  const AudioInput({
+    required this.filename,
+    this.path,
+    this.bytes,
+    this.sourceUri,
+    this.isTemporary = false,
+  });
 
   final String filename;
   final String? path;
   final Uint8List? bytes;
+
+  /// Optional content:// URI from Android's Storage Access Framework.
+  final String? sourceUri;
+
+  /// True for recordings created by BirdEar in its own cache directory.
+  /// These are deleted after analysis, so they are not available for playback
+  /// in the results screen.
+  final bool isTemporary;
 
   bool get hasData => bytes != null || (path != null && path!.isNotEmpty);
 

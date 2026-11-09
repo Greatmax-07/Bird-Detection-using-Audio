@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models/audio_input.dart';
 import '../models/detection_result.dart';
-import '../services/api_service.dart';
+import '../services/analysis_control.dart';
+import '../services/native_audio_decoder.dart';
+import '../services/offline_inference_service.dart';
 import '../services/history_service.dart';
 import '../utils/formatters.dart';
 import '../widgets/audio_player_card.dart';
@@ -27,12 +31,15 @@ class ResultsPage extends StatefulWidget {
 }
 
 class _ResultsPageState extends State<ResultsPage> {
-  final ApiService _api = ApiService();
+  final OfflineInferenceService _offline = OfflineInferenceService();
 
   DetectionResult? _result;
   String? _error;
   bool _loading = false;
   bool _saved = false;
+  bool _cancelled = false;
+  AnalysisProgress? _progress;
+  AnalysisCancellationToken _cancellation = AnalysisCancellationToken();
 
   @override
   void initState() {
@@ -45,48 +52,95 @@ class _ResultsPageState extends State<ResultsPage> {
     }
   }
 
+  @override
+  void dispose() {
+    if (_loading) {
+      _cancellation.cancel();
+      NativeAudioDecoder.cancelCurrent();
+    }
+    super.dispose();
+  }
+
   Future<void> _run() async {
     final input = widget.input;
     if (input == null) return;
+    final token = AnalysisCancellationToken();
+    _cancellation = token;
     setState(() {
       _loading = true;
       _error = null;
+      _cancelled = false;
       _result = null;
+      _progress = null;
     });
     try {
-      final result = await _api.predict(input);
+      final result = await _offline.analyze(
+        input,
+        cancellationToken: token,
+        onProgress: (progress) {
+          if (!mounted || token.isCancelled) return;
+          setState(() => _progress = progress);
+        },
+      );
       if (!mounted) return;
       setState(() {
         _result = result;
         _loading = false;
+        _progress = null;
       });
       if (!_saved) {
         _saved = true;
         await HistoryService.instance.add(result);
       }
-    } on ApiException catch (error) {
+    } on AnalysisCancelledException {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = error.message;
+        _cancelled = true;
+        _progress = null;
+        _error = 'Analysis was cancelled. Temporary audio was removed.';
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = 'There was a problem analyzing this audio: $error';
+        _progress = null;
+        _error = _friendlyError(error);
       });
     }
   }
 
+  Future<void> _cancelAnalysis() async {
+    _cancellation.cancel();
+    await NativeAudioDecoder.cancelCurrent();
+    if (!mounted) return;
+    setState(() {
+      _progress = const AnalysisProgress(phase: 'Cancelling analysis...');
+    });
+  }
+
+  String _friendlyError(Object error) {
+    final message = error
+        .toString()
+        .replaceFirst('FormatException: ', '')
+        .replaceFirst('Exception: ', '');
+    return 'There was a problem analyzing this audio: $message';
+  }
+
   @override
   Widget build(BuildContext context) {
-    final canRetry = widget.input != null;
+    final canRetry = widget.input != null && !widget.input!.isTemporary;
     return Scaffold(
       appBar: AppBar(
         title: Text(_loading ? 'Analyzing' : 'Analysis'),
         actions: [
-          if (canRetry && !_loading)
+          if (_loading)
+            IconButton(
+              onPressed: _cancelAnalysis,
+              tooltip: 'Cancel analysis',
+              icon: const Icon(Icons.close_rounded),
+            )
+          else if (canRetry)
             IconButton(
               onPressed: _run,
               tooltip: 'Analyze again',
@@ -102,11 +156,12 @@ class _ResultsPageState extends State<ResultsPage> {
     if (_loading) {
       return _AnalysisLoading(
         sourceName: widget.input?.displayName ?? 'Audio clip',
+        progress: _progress,
       );
     }
     if (_error != null) {
       return ErrorView(
-        title: 'Could not analyze audio',
+        title: _cancelled ? 'Analysis cancelled' : 'Could not analyze audio',
         message: _error!,
         onRetry: canRetry ? _run : null,
       );
@@ -120,14 +175,16 @@ class _ResultsPageState extends State<ResultsPage> {
 }
 
 class _AnalysisLoading extends StatelessWidget {
-  const _AnalysisLoading({required this.sourceName});
+  const _AnalysisLoading({required this.sourceName, this.progress});
 
   final String sourceName;
+  final AnalysisProgress? progress;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final fraction = progress?.fraction;
     return SafeArea(
       child: Center(
         child: SingleChildScrollView(
@@ -177,9 +234,14 @@ class _AnalysisLoading extends StatelessWidget {
                   color: scheme.onSurfaceVariant,
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 16),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(value: fraction, minHeight: 6),
+              ),
+              const SizedBox(height: 10),
               Text(
-                'BirdNET is running a single pass over the clip. This can take a few seconds.',
+                progress?.phase ?? 'BirdNET is running a single pass over the clip. This can take a few seconds.',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
@@ -210,7 +272,9 @@ class _ResultBody extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
       children: [
         _SummaryCard(result: result),
-        if (playbackInput != null && playbackInput.hasData) ...[
+        if (playbackInput != null &&
+            playbackInput.hasData &&
+            !playbackInput.isTemporary) ...[
           const SizedBox(height: 20),
           AudioPlayerCard(input: playbackInput, result: result),
         ],

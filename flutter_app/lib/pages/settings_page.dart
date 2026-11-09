@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../models/health_status.dart';
-import '../services/api_service.dart';
+import '../models/offline_engine_status.dart';
 import '../services/history_service.dart';
-import '../services/settings_service.dart';
+import '../services/offline_inference_service.dart';
 import '../widgets/info_banner.dart';
 import '../widgets/section_header.dart';
 
@@ -15,80 +14,38 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  late final TextEditingController _controller;
-  bool _saving = false;
-  bool _testing = false;
-  HealthStatus? _health;
-  String? _testError;
+  final OfflineInferenceService _offline = OfflineInferenceService();
+
+  bool _checking = true;
+  OfflineEngineStatus? _status;
+  String? _error;
 
   @override
   void initState() {
     super.initState();
-    _controller = TextEditingController(text: SettingsService.instance.baseUrl);
+    _checkEngine();
   }
 
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    final value = _controller.text.trim();
-    final validationError = _validateUrl(value);
-    if (validationError != null) {
-      _showMessage(validationError);
-      return;
-    }
-    setState(() => _saving = true);
-    await SettingsService.instance.updateBaseUrl(value);
-    if (!mounted) return;
-    setState(() => _saving = false);
-    _showMessage('Server URL saved.');
-    await _testConnection();
-  }
-
-  Future<void> _testConnection() async {
-    final value = _controller.text.trim();
-    final validationError = _validateUrl(value);
-    if (validationError != null) {
-      setState(() {
-        _testError = validationError;
-        _health = null;
-      });
-      return;
-    }
-
+  Future<void> _checkEngine() async {
     setState(() {
-      _testing = true;
-      _testError = null;
-      _health = null;
+      _checking = true;
+      _error = null;
     });
     try {
-      final health = await ApiService(baseUrl: value).health();
+      final status = await _offline.checkReadiness();
       if (!mounted) return;
       setState(() {
-        _health = health;
-        _testing = false;
-      });
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _testError = error.message;
-        _testing = false;
+        _status = status;
+        _checking = false;
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _testError = '$error';
-        _testing = false;
+        _status = null;
+        _error = '$error';
+        _checking = false;
       });
     }
-  }
-
-  void _resetUrl() {
-    _controller.text = SettingsService.defaultBaseUrl();
-    _save();
   }
 
   Future<void> _confirmClearHistory() async {
@@ -123,17 +80,6 @@ class _SettingsPageState extends State<SettingsPage> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
-  String? _validateUrl(String value) {
-    final uri = Uri.tryParse(value);
-    if (uri == null ||
-        !uri.hasScheme ||
-        (uri.scheme != 'http' && uri.scheme != 'https') ||
-        uri.host.isEmpty) {
-      return 'Enter a full URL, for example http://192.168.1.5:8000';
-    }
-    return null;
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -149,8 +95,9 @@ class _SettingsPageState extends State<SettingsPage> {
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
             children: [
               const SectionHeader(
-                title: 'Server connection',
-                subtitle: 'Point BirdEar at your FastAPI backend.',
+                title: 'Offline engine',
+                subtitle:
+                    'Everything runs on this device. No server is needed.',
               ),
               const SizedBox(height: 10),
               Card(
@@ -159,93 +106,116 @@ class _SettingsPageState extends State<SettingsPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      TextField(
-                        controller: _controller,
-                        keyboardType: TextInputType.url,
-                        autocorrect: false,
-                        textInputAction: TextInputAction.done,
-                        onSubmitted: (_) => _save(),
-                        decoration: const InputDecoration(
-                          labelText: 'BirdEar API URL',
-                          hintText: 'http://10.0.2.2:8000',
-                          prefixIcon: Icon(Icons.link_rounded),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        'Android emulator: http://10.0.2.2:8000\n'
-                        'Physical device: use your computer\'s LAN IP.',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                          height: 1.45,
-                        ),
-                      ),
-                      const SizedBox(height: 14),
                       Row(
                         children: [
-                          Expanded(
-                            child: FilledButton.icon(
-                              onPressed: _saving ? null : _save,
-                              icon: _saving
-                                  ? const SizedBox(
-                                      width: 18,
-                                      height: 18,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    )
-                                  : const Icon(Icons.save_outlined),
-                              label: Text(_saving ? 'Saving' : 'Save'),
+                          Container(
+                            width: 42,
+                            height: 42,
+                            decoration: BoxDecoration(
+                              color: scheme.primaryContainer,
+                              borderRadius: BorderRadius.circular(13),
+                            ),
+                            child: Icon(
+                              Icons.memory_rounded,
+                              color: scheme.onPrimaryContainer,
+                              size: 21,
                             ),
                           ),
-                          const SizedBox(width: 10),
+                          const SizedBox(width: 12),
                           Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: _testing ? null : _testConnection,
-                              icon: _testing
-                                  ? const SizedBox(
-                                      width: 18,
-                                      height: 18,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    )
-                                  : const Icon(Icons.wifi_tethering_rounded),
-                              label: Text(_testing ? 'Testing' : 'Test'),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'BirdEar engine',
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                Text(
+                                  'BirdNET + regional segment head',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 8),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton(
-                          onPressed: _resetUrl,
-                          child: const Text('Reset to default'),
-                        ),
-                      ),
-                      if (_testing) ...[
-                        const SizedBox(height: 8),
+                      const SizedBox(height: 14),
+                      if (_checking) ...[
                         ClipRRect(
                           borderRadius: BorderRadius.circular(999),
                           child: const LinearProgressIndicator(minHeight: 5),
                         ),
-                      ],
-                      if (_testError != null) ...[
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 10),
+                        Text(
+                          'Checking models and mappings...',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ] else if (_error != null) ...[
                         InfoBanner(
                           icon: Icons.error_outline_rounded,
                           color: scheme.error,
-                          message: _testError!,
+                          message: _error!,
                         ),
-                      ],
-                      if (_health != null) ...[
-                        const SizedBox(height: 12),
-                        _ConnectionDetails(health: _health!),
+                        const SizedBox(height: 8),
+                        TextButton.icon(
+                          onPressed: _checkEngine,
+                          icon: const Icon(Icons.refresh_rounded),
+                          label: const Text('Retry check'),
+                        ),
+                      ] else if (_status != null) ...[
+                        _EngineDetails(status: _status!),
+                        const SizedBox(height: 8),
+                        TextButton.icon(
+                          onPressed: _checkEngine,
+                          icon: const Icon(Icons.refresh_rounded),
+                          label: const Text('Check again'),
+                        ),
                       ],
                     ],
                   ),
                 ),
+              ),
+              const SizedBox(height: 26),
+              const SectionHeader(
+                title: 'Audio support',
+                subtitle: 'Files are decoded and analyzed locally.',
+              ),
+              const SizedBox(height: 10),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    children: const [
+                      _AboutRow(
+                        icon: Icons.audio_file_rounded,
+                        label: 'WAV',
+                        value: 'Built-in decoder',
+                      ),
+                      SizedBox(height: 12),
+                      _AboutRow(
+                        icon: Icons.music_note_rounded,
+                        label: 'MP3 / M4A',
+                        value: 'Android media decoder',
+                      ),
+                      SizedBox(height: 12),
+                      _AboutRow(
+                        icon: Icons.lock_outline_rounded,
+                        label: 'Network',
+                        value: 'Not required',
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              const InfoBanner(
+                message: 'Audio never leaves this device. WAV files use the built-in decoder; MP3 and M4A files use the Android media decoder.',
               ),
               const SizedBox(height: 26),
               const SectionHeader(
@@ -320,39 +290,6 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ),
               ),
-              const SizedBox(height: 26),
-              const SectionHeader(
-                title: 'Running the backend',
-                subtitle: 'Start the FastAPI server from the project root.',
-              ),
-              const SizedBox(height: 10),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: scheme.surfaceContainerHighest.withValues(
-                        alpha: 0.45,
-                      ),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: const SelectableText(
-                      'uvicorn main:app --app-dir web/app --reload',
-                      style: TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 13,
-                        height: 1.5,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              const InfoBanner(
-                message: 'The server needs features/segment_head.pkl, features/label_map.json, and features/model_meta.json. Supported uploads: .wav, .mp3, .flac, .ogg, and .m4a up to 30 MiB.',
-              ),
               const SizedBox(height: 12),
               Text(
                 'BirdEar uses BirdNET v2.4 embeddings plus a regional classifier head trained on Maharashtra species. '
@@ -370,10 +307,10 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 }
 
-class _ConnectionDetails extends StatelessWidget {
-  const _ConnectionDetails({required this.health});
+class _EngineDetails extends StatelessWidget {
+  const _EngineDetails({required this.status});
 
-  final HealthStatus health;
+  final OfflineEngineStatus status;
 
   @override
   Widget build(BuildContext context) {
@@ -397,7 +334,7 @@ class _ConnectionDetails extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Text(
-                'Connected',
+                'Ready',
                 style: theme.textTheme.titleSmall?.copyWith(
                   fontWeight: FontWeight.w800,
                   color: const Color(0xFF2E7D32),
@@ -407,16 +344,16 @@ class _ConnectionDetails extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            '${health.nClasses} classes · '
-            '${health.nWithBirdnetScores} with BirdNET scores',
+            '${status.classCount} classes · '
+            '${status.birdnetMappedClasses} with BirdNET scores',
             style: theme.textTheme.bodySmall?.copyWith(
               color: scheme.onSurfaceVariant,
             ),
           ),
-          if (health.params.isNotEmpty) ...[
+          if (status.params.isNotEmpty) ...[
             const SizedBox(height: 6),
             Text(
-              health.params.entries
+              status.params.entries
                   .map((entry) => '${entry.key}: ${_formatValue(entry.value)}')
                   .join('  ·  '),
               style: theme.textTheme.bodySmall?.copyWith(
@@ -430,12 +367,9 @@ class _ConnectionDetails extends StatelessWidget {
     );
   }
 
-  static String _formatValue(dynamic value) {
-    if (value is num) {
-      if (value == value.roundToDouble()) return value.toInt().toString();
-      return value.toStringAsFixed(2);
-    }
-    return value.toString();
+  static String _formatValue(double value) {
+    if (value == value.roundToDouble()) return value.toInt().toString();
+    return value.toStringAsFixed(2);
   }
 }
 

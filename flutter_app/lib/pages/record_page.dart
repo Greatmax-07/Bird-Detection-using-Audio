@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import '../models/audio_input.dart';
 import '../services/recording_service.dart';
-import '../services/settings_service.dart';
 import '../utils/formatters.dart';
 import '../widgets/info_banner.dart';
 import 'results_page.dart';
@@ -99,13 +98,17 @@ class _RecordPageState extends State<RecordPage> {
         setState(() => _error = 'The recording could not be saved.');
         return;
       }
-      if (recorded.duration.inMilliseconds < 2500) {
-        _showMessage('Record at least 3 seconds for a reliable analysis.');
+      if (recorded.duration.inMilliseconds < 1500) {
+        _showMessage('Record at least 1.5 seconds to identify birds.');
       }
       await Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => ResultsPage.analyze(
-            input: AudioInput(filename: recorded.filename, path: recorded.path),
+            input: AudioInput(
+              filename: recorded.filename,
+              path: recorded.path,
+              isTemporary: true,
+            ),
           ),
         ),
       );
@@ -220,9 +223,8 @@ class _RecordPageState extends State<RecordPage> {
                 ),
                 const SizedBox(height: 16),
               ],
-              InfoBanner(
-                message:
-                    'Audio is sent to ${SettingsService.instance.baseUrl} for analysis.',
+              const InfoBanner(
+                message: 'Audio is analyzed entirely on this device.',
               ),
               const SizedBox(height: 12),
               Text(

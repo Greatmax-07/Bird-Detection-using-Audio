@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
 class StatusChip extends StatelessWidget {
-  const StatusChip({super.key, this.online, this.loading = false});
+  const StatusChip({super.key, this.ready, this.loading = false});
 
-  final bool? online;
+  final bool? ready;
   final bool loading;
 
   @override
@@ -11,14 +11,14 @@ class StatusChip extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final color = loading
         ? scheme.onSurfaceVariant
-        : online == true
+        : ready == true
         ? const Color(0xFF2E7D32)
         : scheme.error;
     final label = loading
         ? 'Checking'
-        : online == true
-        ? 'Online'
-        : 'Offline';
+        : ready == true
+        ? 'Ready'
+        : 'Unavailable';
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),

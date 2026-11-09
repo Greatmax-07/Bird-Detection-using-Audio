@@ -1,12 +1,12 @@
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../models/audio_input.dart';
 import '../models/detection_result.dart';
-import '../models/health_status.dart';
-import '../services/api_service.dart';
+import '../models/offline_engine_status.dart';
 import '../services/history_service.dart';
-import '../services/settings_service.dart';
+import '../services/offline_inference_service.dart';
 import '../utils/formatters.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/info_banner.dart';
@@ -30,58 +30,38 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  final ApiService _api = ApiService();
+  final OfflineInferenceService _offline = OfflineInferenceService();
 
-  HealthStatus? _health;
-  String? _healthError;
+  OfflineEngineStatus? _engineStatus;
+  String? _engineError;
   bool _checking = true;
   bool _picking = false;
 
   @override
   void initState() {
     super.initState();
-    SettingsService.instance.addListener(_onSettingsChanged);
-    _checkHealth();
+    _checkEngine();
   }
 
-  @override
-  void dispose() {
-    SettingsService.instance.removeListener(_onSettingsChanged);
-    super.dispose();
-  }
-
-  void _onSettingsChanged() {
-    if (!mounted) return;
-    setState(() {});
-    _checkHealth();
-  }
-
-  Future<void> _checkHealth() async {
+  Future<void> _checkEngine() async {
     if (mounted) {
       setState(() {
         _checking = true;
-        _healthError = null;
+        _engineError = null;
       });
     }
     try {
-      final health = await _api.health();
+      final status = await _offline.checkReadiness();
       if (!mounted) return;
       setState(() {
-        _health = health;
-        _checking = false;
-      });
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _health = null;
-        _healthError = error.message;
+        _engineStatus = status;
         _checking = false;
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _health = null;
-        _healthError = '$error';
+        _engineStatus = null;
+        _engineError = '$error';
         _checking = false;
       });
     }
@@ -97,20 +77,35 @@ class _HomePageState extends State<HomePage> {
         allowedExtensions: const ['wav', 'mp3', 'flac', 'ogg', 'm4a'],
       );
       if (picked == null) return;
-      final bytes = await picked.readAsBytes();
-      if (bytes.isEmpty) {
-        _showMessage('That audio file is empty.');
-        return;
+      final path = picked.path;
+      String? sourceUri;
+      Uint8List? bytes;
+
+      if (kIsWeb) {
+        bytes = await picked.readAsBytes();
+      } else if (path == null || path.isEmpty) {
+        final uri = picked.uri;
+        if (uri.scheme == 'content' || uri.scheme == 'file') {
+          sourceUri = uri.toString();
+        } else {
+          bytes = await picked.readAsBytes();
+        }
       }
-      if (bytes.length > 30 * 1024 * 1024) {
-        _showMessage('Audio must be 30 MiB or smaller.');
+
+      if (bytes != null && bytes.isEmpty) {
+        _showMessage('That audio file is empty.');
         return;
       }
       if (!mounted) return;
       await Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => ResultsPage.analyze(
-            input: AudioInput(filename: picked.name, bytes: bytes),
+            input: AudioInput(
+              filename: picked.name,
+              path: path,
+              bytes: bytes,
+              sourceUri: sourceUri,
+            ),
           ),
         ),
       );
@@ -145,12 +140,12 @@ class _HomePageState extends State<HomePage> {
     return Scaffold(
       body: SafeArea(
         child: RefreshIndicator(
-          onRefresh: _checkHealth,
+          onRefresh: _checkEngine,
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
             children: [
-              _Header(online: _health != null, checking: _checking),
+              _Header(ready: _engineStatus?.ready == true, checking: _checking),
               const SizedBox(height: 18),
               const _HeroCard(),
               const SizedBox(height: 18),
@@ -160,11 +155,11 @@ class _HomePageState extends State<HomePage> {
                 onUpload: _pickAudio,
               ),
               const SizedBox(height: 18),
-              _ServerCard(
-                health: _health,
-                error: _healthError,
+              _EngineCard(
+                status: _engineStatus,
+                error: _engineError,
                 checking: _checking,
-                onRetry: _checkHealth,
+                onRetry: _checkEngine,
                 onOpenSettings: widget.onOpenSettings,
               ),
               const SizedBox(height: 26),
@@ -219,9 +214,9 @@ class _HomePageState extends State<HomePage> {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.online, required this.checking});
+  const _Header({required this.ready, required this.checking});
 
-  final bool online;
+  final bool ready;
   final bool checking;
 
   @override
@@ -264,7 +259,7 @@ class _Header extends StatelessWidget {
             ],
           ),
         ),
-        StatusChip(online: online, loading: checking),
+        StatusChip(ready: ready, loading: checking),
       ],
     );
   }
@@ -407,16 +402,16 @@ class _ActionRow extends StatelessWidget {
   }
 }
 
-class _ServerCard extends StatelessWidget {
-  const _ServerCard({
-    required this.health,
+class _EngineCard extends StatelessWidget {
+  const _EngineCard({
+    required this.status,
     required this.error,
     required this.checking,
     required this.onRetry,
     required this.onOpenSettings,
   });
 
-  final HealthStatus? health;
+  final OfflineEngineStatus? status;
   final String? error;
   final bool checking;
   final VoidCallback onRetry;
@@ -434,11 +429,11 @@ class _ServerCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(Icons.dns_outlined, size: 20, color: scheme.primary),
+                Icon(Icons.memory_rounded, size: 20, color: scheme.primary),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'BirdEar server',
+                    'Offline engine',
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w800,
                     ),
@@ -446,13 +441,13 @@ class _ServerCard extends StatelessWidget {
                 ),
                 TextButton(
                   onPressed: onOpenSettings,
-                  child: const Text('Settings'),
+                  child: const Text('Details'),
                 ),
               ],
             ),
             const SizedBox(height: 4),
             Text(
-              SettingsService.instance.baseUrl,
+              'BirdNET and the regional classifier run on this device.',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant,
               ),
@@ -465,7 +460,7 @@ class _ServerCard extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               Text(
-                'Checking server connection...',
+                'Checking the offline engine...',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),
@@ -482,28 +477,28 @@ class _ServerCard extends StatelessWidget {
               TextButton.icon(
                 onPressed: onRetry,
                 icon: const Icon(Icons.refresh_rounded),
-                label: const Text('Retry connection'),
+                label: const Text('Retry check'),
               ),
-            ] else if (health != null) ...[
+            ] else if (status != null) ...[
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  _StatChip(label: '${health!.nClasses} species'),
+                  _StatChip(label: '${status!.classCount} species'),
                   _StatChip(
-                    label: '${health!.nWithBirdnetScores} BirdNET scores',
+                    label: '${status!.birdnetMappedClasses} BirdNET scores',
                   ),
-                  if (health!.params['w_birdnet'] != null)
+                  if (status!.params['w_birdnet'] != null)
                     _StatChip(
-                      label: 'w ${_shortNumber(health!.params['w_birdnet'])}',
+                      label: 'w ${_shortNumber(status!.params['w_birdnet'])}',
                     ),
-                  if (health!.params['t_high'] != null)
+                  if (status!.params['t_high'] != null)
                     _StatChip(
-                      label: 't_high ${_shortNumber(health!.params['t_high'])}',
+                      label: 't_high ${_shortNumber(status!.params['t_high'])}',
                     ),
-                  if (health!.params['t_low'] != null)
+                  if (status!.params['t_low'] != null)
                     _StatChip(
-                      label: 't_low ${_shortNumber(health!.params['t_low'])}',
+                      label: 't_low ${_shortNumber(status!.params['t_low'])}',
                     ),
                 ],
               ),

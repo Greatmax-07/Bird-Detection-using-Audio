@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 
 import 'pages/root_shell.dart';
+import 'services/audio_workspace.dart';
 import 'services/history_service.dart';
-import 'services/settings_service.dart';
 import 'theme/app_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await SettingsService.instance.load();
+  await AudioWorkspace.cleanupStale();
   await HistoryService.instance.load();
   runApp(const BirdEarApp());
 }
