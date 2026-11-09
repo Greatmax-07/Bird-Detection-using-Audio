@@ -12,6 +12,7 @@ import '../utils/formatters.dart';
 import '../widgets/audio_player_card.dart';
 import '../widgets/error_view.dart';
 import '../widgets/info_banner.dart';
+import '../widgets/pdf_report_card.dart';
 import '../widgets/prediction_tile.dart';
 import '../widgets/section_header.dart';
 import '../widgets/species_card.dart';
@@ -370,6 +371,8 @@ class _ResultBody extends StatelessWidget {
           ),
         const SizedBox(height: 20),
         _MetadataCard(result: result),
+        const SizedBox(height: 20),
+        PdfReportCard(result: result),
         const SizedBox(height: 20),
         OutlinedButton.icon(
           onPressed: () => Navigator.of(context).pop(),

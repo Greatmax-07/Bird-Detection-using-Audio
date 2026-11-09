@@ -10,6 +10,7 @@ import 'package:flutter_litert/native.dart';
 import '../models/audio_input.dart';
 import '../models/detection_result.dart';
 import '../models/offline_engine_status.dart';
+import '../config/detection_config.dart';
 import 'analysis_control.dart';
 import 'audio_decoder.dart';
 import 'audio_segmentation.dart';
@@ -33,10 +34,6 @@ class AnalysisProgress {
 }
 
 class OfflineInferenceService {
-  static const double _birdnetWeight = 0.7;
-  static const double _highThreshold = 0.50;
-  static const double _lowThreshold = 0.25;
-  static const double _mergeGap = 3.0;
   static const String _countNote =
       'Counts describe separate stretches of calling, not individual birds.';
 
@@ -148,10 +145,10 @@ class OfflineInferenceService {
       classCount: classes.length,
       birdnetMappedClasses: indices.where((index) => index >= 0).length,
       params: const {
-        'w_birdnet': _birdnetWeight,
-        't_high': _highThreshold,
-        't_low': _lowThreshold,
-        'merge_gap': _mergeGap,
+        'w_birdnet': DetectionConfig.birdnetWeight,
+        't_high': DetectionConfig.highThreshold,
+        't_low': DetectionConfig.lowThreshold,
+        'merge_gap': DetectionConfig.mergeGapSeconds,
       },
     );
   }
@@ -396,10 +393,10 @@ class OfflineInferenceService {
 
           final headProbability = headOutput[species].clamp(0.0, 1.0);
 
-          scores[segment][species] =
-              (_birdnetWeight * birdnetProbability +
-                      (1.0 - _birdnetWeight) * headProbability)
-                  .clamp(0.0, 1.0);
+          scores[segment][species] = DetectionConfig.fuse(
+            birdnetProbability,
+            headProbability,
+          ).clamp(0.0, 1.0);
         }
 
         onProgress?.call(
@@ -488,19 +485,20 @@ class OfflineInferenceService {
     final detected = <Map<String, dynamic>>[];
 
     for (var species = 0; species < 66; species++) {
-      if (peaks[species] < _highThreshold) continue;
+      if (peaks[species] < DetectionConfig.highThreshold) continue;
 
       final events = <Map<String, dynamic>>[];
 
       for (var segment = 0; segment < segmentCount; segment++) {
         final confidence = scores[segment][species];
-        if (confidence < _lowThreshold) continue;
+        if (confidence < DetectionConfig.lowThreshold) continue;
 
         final startTime = segment * 3.0;
         final endTime = startTime + 3.0;
 
         if (events.isNotEmpty &&
-            startTime - (events.last['end_time'] as double) <= _mergeGap) {
+            startTime - (events.last['end_time'] as double) <=
+                DetectionConfig.mergeGapSeconds) {
           final previous = events.last;
           previous['end_time'] = endTime;
           if (confidence > (previous['confidence'] as double)) {
@@ -519,7 +517,11 @@ class OfflineInferenceService {
       }
 
       final qualifyingEvents = events
-          .where((event) => (event['confidence'] as double) >= _highThreshold)
+          .where(
+            (event) =>
+                (event['confidence'] as double) >=
+                DetectionConfig.highThreshold,
+          )
           .toList();
 
       if (qualifyingEvents.isEmpty) continue;

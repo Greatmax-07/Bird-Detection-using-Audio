@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 
 from birdear.core import (POOLED_DIM, class_names_from_label_map, load_species, name_key, pool_segments,
@@ -31,6 +33,39 @@ def test_species_file_aliases_and_slug():
 
 def test_label_map_contiguous():
     assert class_names_from_label_map({"b": 1, "a": 0}) == ["a", "b"]
+
+
+def test_required_detection_defaults_and_fusion():
+    params = DetectParams()
+    assert params.w_birdnet == 0.40
+    assert params.t_high == 0.30
+    assert params.t_low == 0.20
+    assert params.merge_gap == 3.0
+
+    ph, bn = np.array([[0.20]]), np.array([[0.80]])
+    out = fuse(ph, bn, np.array([True]), 0.40)
+    assert np.allclose(out, [[0.40 * 0.80 + 0.60 * 0.20]])
+
+
+def test_env_matches_required_detection_values():
+    env = {}
+    for line in (Path(__file__).resolve().parents[1] / ".env").read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        env[key.strip()] = value.strip().strip("'").strip('"')
+
+    assert float(env["BIRDEAR_W_BIRDNET"]) == 0.40
+    assert float(env["BIRDEAR_T_HIGH"]) == 0.30
+    assert float(env["BIRDEAR_T_LOW"]) == 0.20
+    assert float(env["BIRDEAR_MERGE_GAP"]) == 3.0
+
+    params = DetectParams.from_env()
+    assert params.w_birdnet == 0.40
+    assert params.t_high == 0.30
+    assert params.t_low == 0.20
+    assert params.merge_gap == 3.0
 
 
 def _times(n):

@@ -22,7 +22,7 @@ class PredictionTile extends StatelessWidget {
     final scheme = theme.colorScheme;
     final accent = muted
         ? scheme.onSurfaceVariant
-        : confidenceColor(prediction.confidence);
+        : confidenceColor(context, prediction.confidence);
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),

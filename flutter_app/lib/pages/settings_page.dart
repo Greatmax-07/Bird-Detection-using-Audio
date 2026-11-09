@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/offline_engine_status.dart';
 import '../services/history_service.dart';
 import '../services/offline_inference_service.dart';
+import '../services/theme_service.dart';
 import '../widgets/info_banner.dart';
 import '../widgets/section_header.dart';
 
@@ -94,6 +95,64 @@ class _SettingsPageState extends State<SettingsPage> {
           body: ListView(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
             children: [
+              AnimatedBuilder(
+                animation: ThemeService.instance,
+                builder: (context, _) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SectionHeader(
+                        title: 'Appearance',
+                        subtitle: 'Choose how BirdEar looks on this device.',
+                      ),
+                      const SizedBox(height: 10),
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              SegmentedButton<ThemeMode>(
+                                segments: const [
+                                  ButtonSegment(
+                                    value: ThemeMode.light,
+                                    label: Text('Light'),
+                                  ),
+                                  ButtonSegment(
+                                    value: ThemeMode.dark,
+                                    label: Text('Dark'),
+                                  ),
+                                  ButtonSegment(
+                                    value: ThemeMode.system,
+                                    label: Text('System'),
+                                  ),
+                                ],
+                                selected: {ThemeService.instance.themeMode},
+                                showSelectedIcon: false,
+                                onSelectionChanged: (selection) {
+                                  ThemeService.instance.setThemeMode(
+                                    selection.first,
+                                  );
+                                },
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                'System follows your device appearance setting. '
+                                'The choice is saved for the next launch.',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 26),
+                    ],
+                  );
+                },
+              ),
               const SectionHeader(
                 title: 'Offline engine',
                 subtitle:
@@ -316,10 +375,13 @@ class _EngineDetails extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final success = theme.brightness == Brightness.dark
+        ? const Color(0xFF81C784)
+        : const Color(0xFF2E7D32);
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFF2E7D32).withValues(alpha: 0.08),
+        color: success.withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(16),
       ),
       child: Column(
@@ -327,17 +389,13 @@ class _EngineDetails extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(
-                Icons.check_circle_rounded,
-                color: Color(0xFF2E7D32),
-                size: 20,
-              ),
+              Icon(Icons.check_circle_rounded, color: success, size: 20),
               const SizedBox(width: 8),
               Text(
                 'Ready',
                 style: theme.textTheme.titleSmall?.copyWith(
                   fontWeight: FontWeight.w800,
-                  color: const Color(0xFF2E7D32),
+                  color: success,
                 ),
               ),
             ],

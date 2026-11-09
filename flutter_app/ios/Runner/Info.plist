@@ -9,14 +9,7 @@
 	<key>CFBundleDisplayName</key>
 	<string>BirdEar</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>BirdEar records bird calls so they can be identified on your BirdEar server.</string>
-	<key>NSAppTransportSecurity</key>
-	<dict>
-		<key>NSAllowsArbitraryLoads</key>
-		<true/>
-		<key>NSAllowsLocalNetworking</key>
-		<true/>
-	</dict>
+	<string>BirdEar records bird calls so they can be identified on this device.</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

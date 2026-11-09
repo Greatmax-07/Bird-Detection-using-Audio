@@ -13,7 +13,7 @@ Detect **every bird species** heard in an audio file, restricted to species comm
    hysteresis thresholds: a species is reported if it reaches `t_high` somewhere; its events extend over
    neighbouring segments above `t_low`. If nothing qualifies, the UI says "No confident bird detected".
 
-Defaults `w=0.7, t_high=0.50, t_low=0.25` were chosen with `05_evaluate.py` on a small test set; re-measure as you add clips.
+Production defaults are `w=0.40, t_high=0.30, t_low=0.20, merge_gap=3.0` and are shared by the Python reference and the Flutter app.
 
 > Limits: the head is trained on single-species clips, and `estimated_count` counts separate stretches
 > of calling, not individual birds.

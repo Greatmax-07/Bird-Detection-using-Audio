@@ -20,9 +20,9 @@ import numpy as np
 
 @dataclass
 class DetectParams:
-    w_birdnet: float = 0.7
-    t_high: float = 0.50
-    t_low: float = 0.25
+    w_birdnet: float = 0.40
+    t_high: float = 0.30
+    t_low: float = 0.20
     merge_gap: float = 3.0
 
     @classmethod

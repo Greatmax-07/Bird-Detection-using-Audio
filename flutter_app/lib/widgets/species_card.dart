@@ -20,7 +20,7 @@ class SpeciesCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final accent = confidenceColor(detection.confidence);
+    final accent = confidenceColor(context, detection.confidence);
 
     return Card(
       child: Padding(
@@ -131,8 +131,13 @@ class SpeciesCard extends StatelessWidget {
   }
 }
 
-Color confidenceColor(double value) {
-  if (value >= 0.75) return const Color(0xFF2E7D32);
-  if (value >= 0.5) return const Color(0xFFF9A825);
-  return const Color(0xFFEF6C00);
+Color confidenceColor(BuildContext context, double value) {
+  final isDark = Theme.of(context).brightness == Brightness.dark;
+  if (value >= 0.75) {
+    return isDark ? const Color(0xFF81C784) : const Color(0xFF2E7D32);
+  }
+  if (value >= 0.5) {
+    return isDark ? const Color(0xFFFFD54F) : const Color(0xFFF9A825);
+  }
+  return isDark ? const Color(0xFFFFB74D) : const Color(0xFFEF6C00);
 }

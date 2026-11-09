@@ -8,11 +8,15 @@ class StatusChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final success = theme.brightness == Brightness.dark
+        ? const Color(0xFF81C784)
+        : const Color(0xFF2E7D32);
     final color = loading
         ? scheme.onSurfaceVariant
         : ready == true
-        ? const Color(0xFF2E7D32)
+        ? success
         : scheme.error;
     final label = loading
         ? 'Checking'
