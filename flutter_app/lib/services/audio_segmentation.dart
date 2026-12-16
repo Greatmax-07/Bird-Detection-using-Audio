@@ -2,7 +2,7 @@ const int kTargetSampleRate = 48000;
 const int kInferenceWindowSamples = 3 * kTargetSampleRate;
 const int kMinInferenceWindowSamples = kInferenceWindowSamples ~/ 2;
 
-const double kMaxAudioDurationSeconds = 600.0;
+const double kMaxAudioDurationSeconds = 900.0;
 
 /// Codec delay/padding can add a fraction of a second to the decoded length of
 /// an otherwise 10-minute file. Only this small tolerance is accepted.
@@ -34,7 +34,7 @@ void validateAudioDuration(double seconds) {
   }
   if (seconds > kMaxDecodedDurationSeconds) {
     throw const FormatException(
-      'Audio is longer than the 10-minute maximum (600 seconds). '
+      'Audio is longer than the 15-minute maximum (900 seconds). '
       'Please select a shorter recording.',
     );
   }

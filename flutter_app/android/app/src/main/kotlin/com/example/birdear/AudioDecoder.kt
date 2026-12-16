@@ -69,7 +69,7 @@ class AudioDecoder(private val context: Context) {
         bytes: ByteArray?,
         outputPath: String,
         targetSampleRate: Int = 48000,
-        maxDurationSeconds: Double = 600.25,
+        maxDurationSeconds: Double = 900.5,
     ): Map<String, Any> {
         if (targetSampleRate <= 0) {
             throw IllegalArgumentException("Invalid target sample rate: $targetSampleRate")
@@ -140,7 +140,7 @@ class AudioDecoder(private val context: Context) {
             }
             if (pcmWriter.totalSamples > maxOutputSamples) {
                 throw AudioDurationExceededException(
-                    "Audio is longer than the 10-minute maximum (600 seconds).",
+                    "Audio is longer than the 15-minute maximum (900 seconds).",
                 )
             }
         }
@@ -255,7 +255,7 @@ class AudioDecoder(private val context: Context) {
             val durationSeconds = sampleCount.toDouble() / targetSampleRate
             if (durationSeconds > maxDurationSeconds) {
                 throw AudioDurationExceededException(
-                    "Audio is longer than the 10-minute maximum (600 seconds).",
+                    "Audio is longer than the 15-minute maximum (900 seconds).",
                 )
             }
 

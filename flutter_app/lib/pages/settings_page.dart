@@ -215,7 +215,7 @@ class _SettingsPageState extends State<SettingsPage> {
               const SizedBox(height: 14),
               const InfoBanner(
                 message:
-                    'Supported formats: .wav, .mp3, .flac, .ogg, and .m4a (up to 10 minutes). '
+                    'Supported formats: .wav, .mp3, .flac, .ogg, and .m4a (up to 15 minutes). '
                     'Occurrence counts estimate separate acoustic bouts separated by >15 seconds.',
               ),
             ],

@@ -7,8 +7,8 @@ import 'package:flutter/material.dart';
 
 import '../models/audio_input.dart';
 import '../models/detection_result.dart';
+import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
-import 'info_banner.dart';
 
 class AudioPlayerCard extends StatefulWidget {
   const AudioPlayerCard({super.key, required this.input, required this.result});
@@ -17,10 +17,10 @@ class AudioPlayerCard extends StatefulWidget {
   final DetectionResult result;
 
   @override
-  State<AudioPlayerCard> createState() => _AudioPlayerCardState();
+  State<AudioPlayerCard> createState() => AudioPlayerCardState();
 }
 
-class _AudioPlayerCardState extends State<AudioPlayerCard> {
+class AudioPlayerCardState extends State<AudioPlayerCard> {
   late final AudioPlayer _player;
 
   StreamSubscription<PlayerState>? _stateSubscription;
@@ -30,6 +30,7 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
 
   Duration _position = Duration.zero;
   Duration? _nativeDuration;
+  double? _stopAtSeconds;
   bool _loading = true;
   bool _prepared = false;
   bool _playing = false;
@@ -44,19 +45,30 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
     _stateSubscription = _player.onPlayerStateChanged.listen((state) {
       if (!mounted) return;
       setState(() => _playing = state == PlayerState.playing);
-    }, onError: _handleStreamError);
+    });
     _positionSubscription = _player.onPositionChanged.listen((position) {
-      if (!mounted || _dragging) return;
-      setState(() => _position = position);
-    }, onError: _handleStreamError);
+      if (!mounted) return;
+      final sec = position.inMilliseconds / 1000.0;
+      if (_stopAtSeconds != null && sec >= _stopAtSeconds!) {
+        _stopAtSeconds = null;
+        unawaited(_player.pause());
+      }
+      if (!_dragging) {
+        setState(() => _position = position);
+      }
+    });
     _durationSubscription = _player.onDurationChanged.listen((duration) {
       if (!mounted || duration <= Duration.zero) return;
       setState(() => _nativeDuration = duration);
-    }, onError: _handleStreamError);
-    _completeSubscription = _player.onPlayerComplete.listen(
-      (_) => _handleComplete(),
-      onError: _handleStreamError,
-    );
+    });
+    _completeSubscription = _player.onPlayerComplete.listen((_) {
+      if (!mounted) return;
+      setState(() {
+        _playing = false;
+        _stopAtSeconds = null;
+        _position = Duration.zero;
+      });
+    });
     _prepare();
   }
 
@@ -70,47 +82,19 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
     super.dispose();
   }
 
-  double get _fallbackSeconds {
-    final value = widget.result.durationSeconds;
-    return value.isFinite && value > 0 ? value : 0;
-  }
-
   double get _durationSeconds {
     final native = _nativeDuration;
     if (native != null && native.inMilliseconds > 0) {
-      return native.inMilliseconds / 1000;
+      return native.inMilliseconds / 1000.0;
     }
-    return _fallbackSeconds;
+    final fallback = widget.result.durationSeconds;
+    return fallback.isFinite && fallback > 0 ? fallback : 0.0;
   }
 
-  double get _positionSeconds => _position.inMilliseconds / 1000;
-
+  double get _positionSeconds => _position.inMilliseconds / 1000.0;
   double get _sliderMax => math.max(_durationSeconds, 0.01);
 
-  double get _sliderValue {
-    final value = _dragging ? _dragSeconds : _positionSeconds;
-    return value.clamp(0.0, _sliderMax).toDouble();
-  }
-
-  List<_PlaybackEvent> get _events {
-    final events = <_PlaybackEvent>[];
-    for (final species in widget.result.speciesDetected) {
-      for (final event in species.events) {
-        events.add(_PlaybackEvent(species.species, event));
-      }
-    }
-    events.sort((a, b) => a.event.startTime.compareTo(b.event.startTime));
-    return events;
-  }
-
   Future<void> _prepare() async {
-    if (mounted) {
-      setState(() {
-        _loading = true;
-        _error = null;
-      });
-    }
-
     try {
       await _player.setReleaseMode(ReleaseMode.stop);
       await _player.setSource(_sourceFor(widget.input));
@@ -123,22 +107,17 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
           _nativeDuration = duration;
         }
       });
-    } catch (error) {
+    } catch (e) {
       if (!mounted) return;
       setState(() {
         _loading = false;
         _prepared = false;
-        _error = _friendlyError(error);
+        _error = 'Audio preview unavailable: $e';
       });
     }
   }
 
   Source _sourceFor(AudioInput input) {
-    final bytes = input.bytes;
-    if (bytes != null && bytes.isNotEmpty) {
-      return BytesSource(bytes, mimeType: input.mimeType);
-    }
-
     final path = input.path;
     if (path != null && path.isNotEmpty) {
       if (kIsWeb || input.isBlobUrl) {
@@ -146,406 +125,148 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
       }
       return DeviceFileSource(path, mimeType: input.mimeType);
     }
-
-    throw StateError('No audio data is available for playback.');
+    final bytes = input.bytes;
+    if (bytes != null && bytes.isNotEmpty) {
+      return BytesSource(bytes, mimeType: input.mimeType);
+    }
+    throw StateError('No audio source available.');
   }
 
-  Future<void> _toggle() async {
-    if (_loading) return;
+  Future<void> playInterval(double startSeconds, double endSeconds) async {
+    if (!_prepared) await _prepare();
+    if (!_prepared) return;
+    final clampedStart = startSeconds.clamp(0.0, _sliderMax);
+    _stopAtSeconds = endSeconds > clampedStart ? endSeconds : null;
+    final target = Duration(milliseconds: (clampedStart * 1000).round());
+    await _player.seek(target);
+    if (mounted) {
+      setState(() => _position = target);
+    }
+    await _player.resume();
+  }
 
+  Future<void> _toggleFull() async {
+    if (_loading) return;
     if (!_prepared) {
       await _prepare();
-      return;
+      if (!_prepared) return;
     }
-
-    try {
-      if (_playing) {
-        await _player.pause();
-        return;
-      }
-
-      final atEnd =
-          _player.state == PlayerState.completed ||
-          (_durationSeconds > 0 && _positionSeconds >= _durationSeconds - 0.05);
-      if (atEnd) {
-        await _player.seek(Duration.zero);
-        if (mounted) setState(() => _position = Duration.zero);
-      }
-
+    _stopAtSeconds = null;
+    if (_playing) {
+      await _player.pause();
+    } else {
       await _player.resume();
-      if (mounted) setState(() => _playing = true);
-    } catch (error) {
-      _showError(_friendlyError(error));
     }
-  }
-
-  Future<void> _handleComplete() async {
-    if (!mounted) return;
-    try {
-      await _player.stop();
-    } catch (_) {
-      // The player may already have released its resources.
-    }
-    if (!mounted) return;
-    setState(() {
-      _playing = false;
-      _position = Duration.zero;
-    });
-  }
-
-  Future<void> _seekTo(double seconds) async {
-    if (!_prepared) return;
-    final targetSeconds = seconds.clamp(0.0, _durationSeconds).toDouble();
-    final target = Duration(milliseconds: (targetSeconds * 1000).round());
-
-    try {
-      await _player.seek(target);
-      if (!mounted) return;
-      setState(() {
-        _dragging = false;
-        _position = target;
-      });
-    } catch (error) {
-      if (mounted) setState(() => _dragging = false);
-      _showError(_friendlyError(error));
-    }
-  }
-
-  void _handleStreamError(Object error, [StackTrace? stackTrace]) {
-    if (!mounted) return;
-    setState(() {
-      _loading = false;
-      _playing = false;
-      _error = _friendlyError(error);
-    });
-  }
-
-  String _friendlyError(Object error) {
-    final message = error.toString().replaceFirst('Exception: ', '');
-    final compact = message.length > 220
-        ? '${message.substring(0, 217)}...'
-        : message;
-    return 'Could not play this audio. $compact';
-  }
-
-  void _showError(String message) {
-    if (!mounted) return;
-    setState(() => _error = message);
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final events = _events;
-    final activeEvents = events
-        .where(
-          (item) =>
-              _sliderValue >= item.event.startTime &&
-              _sliderValue < item.event.endTime,
-        )
-        .toList();
-    final durationLabel = _durationSeconds > 0
-        ? formatPlaybackTime(_durationSeconds)
-        : '--:--';
+    final activeSeconds = _dragging ? _dragSeconds : _positionSeconds;
+    final timeLabel = _playing || activeSeconds > 0.05
+        ? '${formatClock(activeSeconds)}–${formatClock(_durationSeconds)}'
+        : '0:00–${formatClock(_durationSeconds)}';
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: scheme.primaryContainer.withValues(alpha: 0.6),
-                    borderRadius: BorderRadius.circular(12),
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+      decoration: BoxDecoration(
+        color: PakshiColors.forestPrimary,
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              GestureDetector(
+                onTap: _toggleFull,
+                child: Container(
+                  width: 52,
+                  height: 52,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: PakshiColors.sunGold,
                   ),
-                  child: Icon(
-                    Icons.graphic_eq_rounded,
-                    size: 20,
-                    color: scheme.onPrimaryContainer,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Listen to your recording',
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        widget.result.sourceName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (events.isNotEmpty)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: scheme.primaryContainer.withValues(alpha: 0.55),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      '${events.length} call${events.length == 1 ? '' : 's'}',
-                      style: TextStyle(
-                        color: scheme.onPrimaryContainer,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                IconButton.filled(
-                  onPressed: _loading ? null : _toggle,
-                  tooltip: _playing ? 'Pause' : 'Play',
-                  iconSize: 26,
-                  style: IconButton.styleFrom(
-                    minimumSize: const Size(52, 52),
-                    backgroundColor: scheme.primary,
-                    foregroundColor: scheme.onPrimary,
-                    disabledBackgroundColor: scheme.primaryContainer,
-                    disabledForegroundColor: scheme.onPrimaryContainer,
-                  ),
-                  icon: _loading
-                      ? SizedBox(
-                          width: 20,
-                          height: 20,
+                  child: _loading
+                      ? const Padding(
+                          padding: EdgeInsets.all(14),
                           child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: scheme.onPrimaryContainer,
+                            strokeWidth: 2.5,
+                            color: PakshiColors.forestDark,
                           ),
                         )
                       : Icon(
-                          _playing
-                              ? Icons.pause_rounded
-                              : Icons.play_arrow_rounded,
+                          _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                          color: PakshiColors.forestDark,
+                          size: 30,
                         ),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    children: [
-                      SliderTheme(
-                        data: SliderTheme.of(context).copyWith(
-                          trackHeight: 4,
-                          thumbShape: const RoundSliderThumbShape(
-                            enabledThumbRadius: 7,
-                          ),
-                          overlayShape: const RoundSliderOverlayShape(
-                            overlayRadius: 16,
-                          ),
-                          activeTrackColor: scheme.primary,
-                          inactiveTrackColor: scheme.surfaceContainerHighest,
-                        ),
-                        child: Slider(
-                          value: _sliderValue,
-                          max: _sliderMax,
-                          onChangeStart: _prepared && _durationSeconds > 0
-                              ? (value) {
-                                  setState(() {
-                                    _dragging = true;
-                                    _dragSeconds = value;
-                                  });
-                                }
-                              : null,
-                          onChanged: _prepared && _durationSeconds > 0
-                              ? (value) {
-                                  setState(() {
-                                    _dragging = true;
-                                    _dragSeconds = value;
-                                  });
-                                }
-                              : null,
-                          onChangeEnd: _prepared && _durationSeconds > 0
-                              ? _seekTo
-                              : null,
-                        ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Play full recording',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
                       ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: Row(
-                          children: [
-                            Text(
-                              formatPlaybackTime(_sliderValue),
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                            const Spacer(),
-                            Text(
-                              durationLabel,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      timeLabel,
+                      style: const TextStyle(
+                        color: Color(0xFFD5E4DC),
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
                       ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            if (_error != null) ...[
-              const SizedBox(height: 12),
-              InfoBanner(
-                icon: Icons.error_outline_rounded,
-                color: scheme.error,
-                message: _error!,
-              ),
-            ],
-            const SizedBox(height: 12),
-            _PlaybackTimeline(
-              events: events,
-              durationSeconds: _durationSeconds,
-              positionSeconds: _sliderValue,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              activeEvents.isNotEmpty
-                  ? 'Active: ${activeEvents.map((item) => '${item.species} ${formatPlaybackTime(item.event.startTime)}-${formatPlaybackTime(item.event.endTime)}').join(' · ')}'
-                  : events.isEmpty
-                  ? 'No call intervals were detected in this clip.'
-                  : 'No detected call at this position.',
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: activeEvents.isNotEmpty
-                    ? scheme.primary
-                    : scheme.onSurfaceVariant,
-                fontWeight: activeEvents.isNotEmpty
-                    ? FontWeight.w700
-                    : FontWeight.w500,
-                height: 1.4,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _PlaybackEvent {
-  const _PlaybackEvent(this.species, this.event);
-
-  final String species;
-  final DetectionEvent event;
-}
-
-class _PlaybackTimeline extends StatelessWidget {
-  const _PlaybackTimeline({
-    required this.events,
-    required this.durationSeconds,
-    required this.positionSeconds,
-  });
-
-  final List<_PlaybackEvent> events;
-  final double durationSeconds;
-  final double positionSeconds;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final total = durationSeconds > 0
-        ? durationSeconds
-        : events.isEmpty
-        ? 1.0
-        : events.last.event.endTime;
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        return SizedBox(
-          height: 14,
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                ),
-              ),
-              for (final item in events)
-                Positioned(
-                  left: _x(item.event.startTime, total, width),
-                  width: math.max(
-                    3.0,
-                    _x(item.event.endTime - item.event.startTime, total, width),
-                  ),
-                  top: 0,
-                  bottom: 0,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color:
-                          positionSeconds >= item.event.startTime &&
-                              positionSeconds < item.event.endTime
-                          ? scheme.primary
-                          : scheme.primary.withValues(alpha: 0.38),
-                      border:
-                          positionSeconds >= item.event.startTime &&
-                              positionSeconds < item.event.endTime
-                          ? Border.all(color: scheme.onPrimary, width: 1.5)
-                          : null,
-                      borderRadius: BorderRadius.circular(999),
                     ),
-                  ),
+                  ],
                 ),
-              if (durationSeconds > 0)
-                Positioned(
-                  left: _x(positionSeconds, total, width) - 1,
-                  top: -2,
-                  bottom: -2,
-                  child: Container(
-                    width: 2,
-                    decoration: BoxDecoration(
-                      color: scheme.onSurface,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                  ),
-                ),
+              ),
             ],
           ),
-        );
-      },
+          const SizedBox(height: 8),
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 3.5,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+              activeTrackColor: PakshiColors.sunGold,
+              inactiveTrackColor: Colors.white.withValues(alpha: 0.25),
+              thumbColor: PakshiColors.sunGold,
+            ),
+            child: Slider(
+              min: 0.0,
+              max: _sliderMax,
+              value: activeSeconds.clamp(0.0, _sliderMax).toDouble(),
+              onChanged: (v) {
+                setState(() {
+                  _dragging = true;
+                  _dragSeconds = v;
+                });
+              },
+              onChangeEnd: (v) async {
+                _stopAtSeconds = null;
+                final target = Duration(milliseconds: (v * 1000).round());
+                await _player.seek(target);
+                if (!mounted) return;
+                setState(() {
+                  _dragging = false;
+                  _position = target;
+                });
+              },
+            ),
+          ),
+          if (_error != null)
+            Text(
+              _error!,
+              style: const TextStyle(color: Color(0xFFFFDAD6), fontSize: 12),
+            ),
+        ],
+      ),
     );
-  }
-
-  double _x(double seconds, double total, double width) {
-    final safeTotal = total > 0 ? total : 1.0;
-    return (seconds / safeTotal).clamp(0.0, 1.0).toDouble() * width;
   }
 }

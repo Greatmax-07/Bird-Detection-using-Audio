@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_litert/flutter_litert.dart';
 import 'package:flutter_onnxruntime/flutter_onnxruntime.dart';
@@ -53,7 +52,6 @@ class OfflineSvmService {
   OfflineSvmService._();
   static final OfflineSvmService instance = OfflineSvmService._();
 
-  // Exact constants from dev-branch-pranav (web/app/main.py)
   static const int numClasses = 83;
   static const int windowSizeSegments = 5; // 15.0 s
   static const int stepSizeSegments = 2; // 6.0 s
@@ -71,8 +69,9 @@ class OfflineSvmService {
 
   final NativeAudioDecoder _nativeDecoder = NativeAudioDecoder();
 
-  Interpreter? _birdnetInterpreter;
+  IsolateInterpreter? _isolateInterpreter;
   int _birdnetEmbedOutputIdx = 1;
+  List<List<int>> _birdnetOutputShapes = const [];
   OrtSession? _recordingSession;
   OrtSession? _windowSession;
   List<String> _idToSpecies = const [];
@@ -101,7 +100,7 @@ class OfflineSvmService {
       });
       _idToSpecies = ordered;
 
-      // 2. Load BirdNET v2.4 dual-output TFLite interpreter and locate [1, 1024] tensor
+      // 2. Load BirdNET v2.4 dual-output TFLite interpreter on a dedicated worker isolate
       final options = InterpreterOptions()..threads = 4;
       final interpreter = await Interpreter.fromAsset(
         _birdnetAsset,
@@ -111,15 +110,20 @@ class OfflineSvmService {
 
       int embedIdx = 1;
       final outTensors = interpreter.getOutputTensors();
+      final shapes = <List<int>>[];
       for (int i = 0; i < outTensors.length; i++) {
-        final shape = outTensors[i].shape;
+        final shape = List<int>.from(outTensors[i].shape);
+        shapes.add(shape);
         if (shape.isNotEmpty && shape.last == EmbeddingPooler.embedDim) {
           embedIdx = i;
-          break;
         }
       }
-      _birdnetInterpreter = interpreter;
+
+      _birdnetOutputShapes = shapes;
       _birdnetEmbedOutputIdx = embedIdx;
+      _isolateInterpreter = await IsolateInterpreter.create(
+        address: interpreter.address,
+      );
 
       // 3. Load recording_svm.onnx and window_svm.onnx via flutter_onnxruntime
       final ort = OnnxRuntime();
@@ -160,16 +164,17 @@ class OfflineSvmService {
       throw const FormatException('No audio data was provided.');
     }
 
+    onProgress?.call(0.02, 'Loading acoustic models...');
     await ensureInitialized();
     if (cancelToken?.isCancelled == true) throw const AnalysisCancelledException();
 
     final tempDir = await getTemporaryDirectory();
     final stamp = DateTime.now().microsecondsSinceEpoch;
-    final pcmCachePath = '${tempDir.path}/birdear_pcm_$stamp.f32';
+    final pcmCachePath = '${tempDir.path}/pakshi_pcm_$stamp.f32';
     String? tempInputFile;
 
     try {
-      onProgress?.call(0.05, 'Decoding audio to 48 kHz mono...');
+      onProgress?.call(0.06, 'Decoding audio to 48 kHz mono...');
       final pcmInfo = await _decodeToPcmCache(
         input,
         pcmCachePath: pcmCachePath,
@@ -192,21 +197,23 @@ class OfflineSvmService {
         pcmInfo.path,
         sampleCount: pcmInfo.sampleCount,
       );
+      final paddedChunk = Float32List(kInferenceWindowSamples);
 
       try {
         for (int segIdx = 0; segIdx < totalSegments; segIdx++) {
-          if (cancelToken?.isCancelled == true) throw const AnalysisCancelledException();
+          if (cancelToken?.isCancelled == true) {
+            throw const AnalysisCancelledException();
+          }
           final startSample = segIdx * kInferenceWindowSamples;
           final rawChunk = await reader.readWindow(
             startSample,
             kInferenceWindowSamples,
           );
 
-          // Zero-pad trailing remainder (>= 1.5 s) to 144,000 samples (3.0 s)
-          final paddedChunk = Float32List(kInferenceWindowSamples);
+          paddedChunk.fillRange(0, kInferenceWindowSamples, 0.0);
           paddedChunk.setRange(0, rawChunk.length, rawChunk);
 
-          final rawEmbed = _extractBirdnetEmbedding(paddedChunk);
+          final rawEmbed = await _extractBirdnetEmbedding(paddedChunk);
           normalizedSegments.add(EmbeddingPooler.l2Normalize(rawEmbed));
 
           final frac = 0.10 + 0.65 * ((segIdx + 1) / totalSegments);
@@ -228,7 +235,7 @@ class OfflineSvmService {
 
       // Stage 2: Sliding-window localization (window=5, step=2) -> window_svm.onnx
       if (cancelToken?.isCancelled == true) throw const AnalysisCancelledException();
-      onProgress?.call(0.90, 'Localizing bird calls & estimating count...');
+      onProgress?.call(0.90, 'Localizing bird calls & estimating bouts...');
       final windowHits = await _runSlidingWindows(normalizedSegments);
       final speciesDetected = _mergeAndCount(windowHits);
 
@@ -286,10 +293,10 @@ class OfflineSvmService {
       return nativeRes.toPcmFileInfo();
     }
 
-    // Non-Android / desktop WAV fallback
     String? sourcePath = input.path;
     if (sourcePath == null && input.bytes != null) {
-      final tmp = '${tempDir.path}/birdear_in_$stamp.${input.extension.isEmpty ? "wav" : input.extension}';
+      final tmp =
+          '${tempDir.path}/pakshi_in_$stamp.${input.extension.isEmpty ? "wav" : input.extension}';
       await File(tmp).writeAsBytes(input.bytes!, flush: true);
       onTempFileCreated(tmp);
       sourcePath = tmp;
@@ -309,23 +316,30 @@ class OfflineSvmService {
     );
   }
 
-  Float32List _extractBirdnetEmbedding(Float32List samples144k) {
-    final interpreter = _birdnetInterpreter!;
-    final inputTensor = samples144k.reshape([1, kInferenceWindowSamples]);
+  Future<Float32List> _extractBirdnetEmbedding(Float32List samples144k) async {
+    final iso = _isolateInterpreter!;
+    final inputTensor = [samples144k.toList(growable: false)];
 
-    final outTensors = interpreter.getOutputTensors();
     final outputs = <int, Object>{};
-    for (int i = 0; i < outTensors.length; i++) {
-      final shape = outTensors[i].shape;
-      final totalElems = shape.fold<int>(1, (a, b) => a * b);
-      outputs[i] = Float32List(totalElems).reshape(shape);
+    for (int i = 0; i < _birdnetOutputShapes.length; i++) {
+      final shape = _birdnetOutputShapes[i];
+      final cols = shape.isNotEmpty ? shape.last : EmbeddingPooler.embedDim;
+      outputs[i] = [List<double>.filled(cols, 0.0)];
     }
 
-    interpreter.runForMultipleInputs([inputTensor], outputs);
+    await iso.runForMultipleInputs([inputTensor], outputs);
 
     final embedOutput = outputs[_birdnetEmbedOutputIdx] as List;
-    final row = (embedOutput[0] as List).cast<double>();
-    return Float32List.fromList(row);
+    final rawRow = embedOutput[0];
+    if (rawRow is Float32List) {
+      return Float32List.fromList(rawRow);
+    }
+    final listRow = rawRow as List;
+    final out = Float32List(listRow.length);
+    for (int i = 0; i < listRow.length; i++) {
+      out[i] = (listRow[i] as num).toDouble();
+    }
+    return out;
   }
 
   Future<Float32List> _runSvm(
@@ -333,14 +347,13 @@ class OfflineSvmService {
     Float32List pooled3072,
   ) async {
     final inputName = session.inputNames.first;
-    final inputTensor = await OrtValue.fromList(pooled3072, [
-      1,
-      EmbeddingPooler.pooledDim,
-    ]);
+    final inputTensor = await OrtValue.fromList(
+      [pooled3072.toList(growable: false)],
+      [1, EmbeddingPooler.pooledDim],
+    );
     try {
       final outputs = await session.run({inputName: inputTensor});
       try {
-        // With zipmap: False, output[1] is float32[1, 83] probabilities
         final probValue = outputs.length > 1
             ? outputs.values.elementAt(1)
             : outputs.values.first;
@@ -383,10 +396,11 @@ class OfflineSvmService {
     if (n < windowSizeSegments) {
       windowRanges.add((0, n));
     } else {
-      for (int start = 0; start <= n - windowSizeSegments; start += stepSizeSegments) {
+      for (int start = 0;
+          start <= n - windowSizeSegments;
+          start += stepSizeSegments) {
         windowRanges.add((start, start + windowSizeSegments));
       }
-      // Include trailing window if final segments weren't covered
       if (windowRanges.isNotEmpty && windowRanges.last.$2 < n) {
         windowRanges.add((n - windowSizeSegments, n));
       }
@@ -432,7 +446,6 @@ class OfflineSvmService {
     bySpecies.forEach((species, rawList) {
       rawList.sort((a, b) => a.startTime.compareTo(b.startTime));
 
-      // 1. Merge adjacent windows when next.startTime - prev.endTime <= 2.0 s
       final mergedEvents = <DetectionEvent>[];
       var curStart = rawList.first.startTime;
       var curEnd = rawList.first.endTime;
@@ -469,7 +482,6 @@ class OfflineSvmService {
         ),
       );
 
-      // 2. Stage 2 Occurrence Counting: start at 1, +1 whenever curr.startTime - prev.endTime > 15.0 s
       int estimatedCount = 1;
       for (int i = 1; i < mergedEvents.length; i++) {
         if (mergedEvents[i].startTime - mergedEvents[i - 1].endTime >

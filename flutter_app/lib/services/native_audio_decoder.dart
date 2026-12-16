@@ -35,7 +35,7 @@ class NativeDecodedPcm {
 class AudioTooLongException extends FormatException {
   const AudioTooLongException()
     : super(
-        'Audio is longer than the 10-minute maximum (600 seconds). '
+        'Audio is longer than the 15-minute maximum (900 seconds). '
         'Please select a shorter recording.',
       );
 }
@@ -47,7 +47,7 @@ class NativeAudioDecoder {
     AudioInput input, {
     required String outputPath,
     int targetSampleRate = 48000,
-    double maxDurationSeconds = 600.25,
+    double maxDurationSeconds = 900.5,
   }) async {
     if (!Platform.isAndroid) {
       throw UnsupportedError(

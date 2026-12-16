@@ -2,14 +2,9 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../models/audio_input.dart';
-import '../models/detection_result.dart';
-import '../services/history_service.dart';
-import '../services/offline_svm_service.dart';
-import '../utils/formatters.dart';
-import '../widgets/empty_state.dart';
-import '../widgets/info_banner.dart';
-import '../widgets/section_header.dart';
-import '../widgets/status_chip.dart';
+import '../theme/app_theme.dart';
+import '../widgets/pakshi_header.dart';
+import 'browse_birds_page.dart';
 import 'record_page.dart';
 import 'results_page.dart';
 
@@ -28,29 +23,7 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  OfflineEngineInfo? _engineInfo;
-  bool _checking = true;
   bool _picking = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _checkEngine();
-  }
-
-  Future<void> _checkEngine() async {
-    if (mounted) {
-      setState(() {
-        _checking = true;
-      });
-    }
-    final info = await OfflineSvmService.instance.status();
-    if (!mounted) return;
-    setState(() {
-      _engineInfo = info;
-      _checking = false;
-    });
-  }
 
   Future<void> _pickAudio() async {
     if (_picking) return;
@@ -62,6 +35,20 @@ class _HomePageState extends State<HomePage> {
         allowedExtensions: const ['wav', 'mp3', 'flac', 'ogg', 'm4a'],
       );
       if (picked == null) return;
+
+      final filePath = picked.path;
+      if (filePath != null && filePath.isNotEmpty) {
+        if (!mounted) return;
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => ResultsPage.analyze(
+              input: AudioInput(filename: picked.name, path: filePath),
+            ),
+          ),
+        );
+        return;
+      }
+
       final bytes = await picked.readAsBytes();
       if (bytes.isEmpty) {
         _showMessage('That audio file is empty or unreadable.');
@@ -88,495 +75,164 @@ class _HomePageState extends State<HomePage> {
         .push(MaterialPageRoute(builder: (_) => const RecordPage()));
   }
 
-  void _openResult(DetectionResult result) {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => ResultsPage.fromResult(initialResult: result),
-      ),
-    );
+  void _openBrowse() {
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const BrowseBirdsPage()));
   }
 
   void _showMessage(String message) {
     ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
   Widget build(BuildContext context) {
-    final classCount = _engineInfo?.numClasses ?? OfflineSvmService.numClasses;
-    final isReady = _engineInfo?.ready == true;
-
     return Scaffold(
-      body: SafeArea(
-        child: RefreshIndicator(
-          onRefresh: _checkEngine,
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-            children: [
-              _Header(online: isReady, checking: _checking),
-              const SizedBox(height: 18),
-              _HeroCard(speciesCount: classCount),
-              const SizedBox(height: 18),
-              _ActionRow(
-                busy: _picking,
-                onRecord: _openRecord,
-                onUpload: _pickAudio,
-              ),
-              const SizedBox(height: 18),
-              _EngineCard(
-                info: _engineInfo,
-                checking: _checking,
-                onRetry: _checkEngine,
-                onOpenSettings: widget.onOpenSettings,
-              ),
-              const SizedBox(height: 26),
-              AnimatedBuilder(
-                animation: HistoryService.instance,
-                builder: (context, _) {
-                  final entries = HistoryService.instance.entries
-                      .take(3)
-                      .toList();
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SectionHeader(
-                        title: 'Recent detections',
-                        actionLabel: entries.isEmpty ? null : 'View all',
-                        onAction: widget.onOpenHistory,
-                      ),
-                      const SizedBox(height: 10),
-                      if (entries.isEmpty)
-                        Card(
-                          child: EmptyState(
-                            icon: Icons.history_rounded,
-                            title: 'No detections yet',
-                            message:
-                                'Record a clip or upload an audio file to start identifying birds offline.',
-                            actionLabel: 'Record now',
-                            onAction: _openRecord,
-                          ),
-                        )
-                      else
-                        for (final entry in entries)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: _RecentTile(
-                              result: entry,
-                              onTap: () => _openResult(entry),
-                            ),
-                          ),
-                    ],
-                  );
-                },
-              ),
-              const SizedBox(height: 20),
-              const InfoBanner(
-                message:
-                    'Counts describe separate stretches of calling (>15s gap), not the exact number of individual birds.',
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _Header extends StatelessWidget {
-  const _Header({required this.online, required this.checking});
-
-  final bool online;
-  final bool checking;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Row(
-      children: [
-        Container(
-          width: 48,
-          height: 48,
-          decoration: BoxDecoration(
-            color: scheme.primaryContainer,
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Icon(
-            Icons.forest_rounded,
-            color: scheme.onPrimaryContainer,
-            size: 26,
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'BirdEar',
-                style: theme.textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: -0.4,
-                ),
-              ),
-              Text(
-                'Offline Maharashtra bird identification',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ),
-        StatusChip(online: online, loading: checking),
-      ],
-    );
-  }
-}
-
-class _HeroCard extends StatelessWidget {
-  const _HeroCard({required this.speciesCount});
-
-  final int speciesCount;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(28),
-        gradient: LinearGradient(
-          colors: [scheme.primary, scheme.tertiary],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-      ),
-      child: Stack(
-        children: [
-          Positioned(
-            right: -18,
-            top: -28,
-            child: Icon(
-              Icons.forest_rounded,
-              size: 168,
-              color: Colors.white.withValues(alpha: 0.13),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(22),
+      body: CustomPaint(
+        painter: const PakshiLandscapePainter(includeBottomGrass: true),
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(26, 12, 22, 26),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Listen. Identify. Discover.',
-                  style: TextStyle(
+                // Subtle top-right actions (History & Settings) — zero Online/Server badges
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    IconButton(
+                      onPressed: widget.onOpenHistory,
+                      icon: const Icon(
+                        Icons.history_rounded,
+                        color: Color(0xFFDCE8E0),
+                      ),
+                      tooltip: 'Saved recordings',
+                    ),
+                    IconButton(
+                      onPressed: widget.onOpenSettings,
+                      icon: const Icon(
+                        Icons.tune_rounded,
+                        color: Color(0xFFDCE8E0),
+                      ),
+                      tooltip: 'Settings',
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Pakshi',
+                  style: AppTheme.serifTitle(
+                    fontSize: 46,
                     color: Colors.white,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
-                    height: 1.2,
-                    letterSpacing: -0.4,
                   ),
                 ),
                 const SizedBox(height: 8),
-                Text(
-                  'Detect the birds of Maharashtra completely offline, with timestamps and bout counts for every call.',
+                const Text(
+                  'Who is singing near you?',
                   style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.9),
-                    height: 1.45,
-                    fontSize: 14,
+                    fontSize: 18,
+                    color: Color(0xFFE6EFEA),
+                    fontWeight: FontWeight.w400,
                   ),
                 ),
-                const SizedBox(height: 16),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    _HeroTag(label: '$speciesCount species'),
-                    const _HeroTag(label: '100% Offline'),
-                    const _HeroTag(label: 'Multi-species'),
-                  ],
+                const Spacer(),
+
+                // Circular Golden Mic Button
+                Center(
+                  child: Column(
+                    children: [
+                      GestureDetector(
+                        onTap: _openRecord,
+                        child: Container(
+                          width: 146,
+                          height: 146,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: PakshiColors.sunGold.withValues(alpha: 0.22),
+                          ),
+                          padding: const EdgeInsets.all(14),
+                          child: Container(
+                            decoration: const BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: PakshiColors.sunGold,
+                            ),
+                            child: const Icon(
+                              Icons.mic_rounded,
+                              size: 52,
+                              color: PakshiColors.forestDark,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      const Text(
+                        'Tap to record',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 28),
+
+                // Outlined Pill Button: "Pick an audio file"
+                SizedBox(
+                  width: double.infinity,
+                  height: 54,
+                  child: OutlinedButton.icon(
+                    onPressed: _picking ? null : _pickAudio,
+                    style: OutlinedButton.styleFrom(
+                      backgroundColor: PakshiColors.forestDark.withValues(alpha: 0.72),
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Color(0xFF9EB5A8), width: 1.3),
+                      shape: const StadiumBorder(),
+                    ),
+                    icon: _picking
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.audio_file_outlined, size: 21),
+                    label: Text(
+                      _picking ? 'Opening picker...' : 'Pick an audio file',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
+
+                // Bottom Link: "Pakshi · पक्षी — browse birds"
+                Center(
+                  child: TextButton.icon(
+                    onPressed: _openBrowse,
+                    icon: const Icon(
+                      Icons.menu_book_rounded,
+                      size: 19,
+                      color: Color(0xFFE6EFEA),
+                    ),
+                    label: const Text(
+                      'Pakshi · पक्षी — browse birds',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
                 ),
               ],
             ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _HeroTag extends StatelessWidget {
-  const _HeroTag({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.18),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
-      ),
-      child: Text(
-        label,
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    );
-  }
-}
-
-class _ActionRow extends StatelessWidget {
-  const _ActionRow({
-    required this.busy,
-    required this.onRecord,
-    required this.onUpload,
-  });
-
-  final bool busy;
-  final VoidCallback onRecord;
-  final VoidCallback onUpload;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: FilledButton.icon(
-            onPressed: onRecord,
-            icon: const Icon(Icons.mic_rounded),
-            label: const Text('Record'),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: OutlinedButton.icon(
-            onPressed: busy ? null : onUpload,
-            icon: busy
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.upload_file_rounded),
-            label: Text(busy ? 'Opening' : 'Upload'),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _EngineCard extends StatelessWidget {
-  const _EngineCard({
-    required this.info,
-    required this.checking,
-    required this.onRetry,
-    required this.onOpenSettings,
-  });
-
-  final OfflineEngineInfo? info;
-  final bool checking;
-  final VoidCallback onRetry;
-  final VoidCallback onOpenSettings;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.offline_bolt_outlined, size: 20, color: scheme.primary),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'On-device Dual-SVM engine',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-                TextButton(
-                  onPressed: onOpenSettings,
-                  child: const Text('Details'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'BirdNET v2.4 (1024-D) + Recording & Window RBF SVMs',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 12),
-            if (checking) ...[
-              ClipRRect(
-                borderRadius: BorderRadius.circular(999),
-                child: const LinearProgressIndicator(minHeight: 6),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'Loading offline models...',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ] else if (info?.error != null) ...[
-              Text(
-                info!.error!,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.error,
-                  height: 1.4,
-                ),
-              ),
-              const SizedBox(height: 8),
-              TextButton.icon(
-                onPressed: onRetry,
-                icon: const Icon(Icons.refresh_rounded),
-                label: const Text('Retry initialization'),
-              ),
-            ] else if (info != null && info!.ready) ...[
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  _StatChip(label: '${info!.numClasses} species'),
-                  const _StatChip(label: '3072-D pooling'),
-                  const _StatChip(label: '15s / 6s window'),
-                  const _StatChip(label: '15s bout gap'),
-                ],
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _StatChip extends StatelessWidget {
-  const _StatChip({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: scheme.primaryContainer.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: scheme.onPrimaryContainer,
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    );
-  }
-}
-
-class _RecentTile extends StatelessWidget {
-  const _RecentTile({required this.result, required this.onTap});
-
-  final DetectionResult result;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final top = result.speciesDetected.isEmpty
-        ? null
-        : result.speciesDetected.first;
-    final title = top != null
-        ? formatSpeciesName(top.species)
-        : 'No confident detection';
-    final subtitle = top == null
-        ? formatShortDate(result.analyzedAt)
-        : '${result.speciesDetected.length} species · ${result.totalApproximateCount} est. count · ${formatShortDate(result.analyzedAt)}';
-
-    return Card(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(22),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(
-            children: [
-              Container(
-                width: 46,
-                height: 46,
-                decoration: BoxDecoration(
-                  color: top == null
-                      ? scheme.surfaceContainerHighest
-                      : scheme.primaryContainer,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Icon(
-                  top == null
-                      ? Icons.search_off_rounded
-                      : Icons.graphic_eq_rounded,
-                  color: top == null
-                      ? scheme.onSurfaceVariant
-                      : scheme.onPrimaryContainer,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyLarge?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              if (top != null)
-                Text(
-                  formatPercent(top.confidence),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    color: scheme.primary,
-                  ),
-                ),
-              const SizedBox(width: 4),
-              Icon(Icons.chevron_right_rounded, color: scheme.onSurfaceVariant),
-            ],
           ),
         ),
       ),

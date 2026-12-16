@@ -42,6 +42,8 @@ dependencies:
   path_provider: ^2.1.6
   intl: ^0.20.3
   audioplayers: ^6.8.1
+  pdf: ^3.11.3
+  printing: ^5.14.2
 
 dev_dependencies:
   flutter_test:
@@ -67,6 +69,8 @@ flutter:
 
   assets:
     - assets/models/
+    - assets/data/
+    - assets/birds/
 
   # To add assets to your application, add an assets section, like this:
   # assets:
