@@ -1,11 +1,17 @@
 import 'dart:typed_data';
 
 class AudioInput {
-  const AudioInput({required this.filename, this.path, this.bytes});
+  const AudioInput({
+    required this.filename,
+    this.path,
+    this.bytes,
+    this.sourceUri,
+  });
 
   final String filename;
   final String? path;
   final Uint8List? bytes;
+  final String? sourceUri;
 
   bool get hasData => bytes != null || (path != null && path!.isNotEmpty);
 

@@ -3,10 +3,8 @@ import 'package:flutter/material.dart';
 
 import '../models/audio_input.dart';
 import '../models/detection_result.dart';
-import '../models/health_status.dart';
-import '../services/api_service.dart';
 import '../services/history_service.dart';
-import '../services/settings_service.dart';
+import '../services/offline_svm_service.dart';
 import '../utils/formatters.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/info_banner.dart';
@@ -30,61 +28,28 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  final ApiService _api = ApiService();
-
-  HealthStatus? _health;
-  String? _healthError;
+  OfflineEngineInfo? _engineInfo;
   bool _checking = true;
   bool _picking = false;
 
   @override
   void initState() {
     super.initState();
-    SettingsService.instance.addListener(_onSettingsChanged);
-    _checkHealth();
+    _checkEngine();
   }
 
-  @override
-  void dispose() {
-    SettingsService.instance.removeListener(_onSettingsChanged);
-    super.dispose();
-  }
-
-  void _onSettingsChanged() {
-    if (!mounted) return;
-    setState(() {});
-    _checkHealth();
-  }
-
-  Future<void> _checkHealth() async {
+  Future<void> _checkEngine() async {
     if (mounted) {
       setState(() {
         _checking = true;
-        _healthError = null;
       });
     }
-    try {
-      final health = await _api.health();
-      if (!mounted) return;
-      setState(() {
-        _health = health;
-        _checking = false;
-      });
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _health = null;
-        _healthError = error.message;
-        _checking = false;
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _health = null;
-        _healthError = '$error';
-        _checking = false;
-      });
-    }
+    final info = await OfflineSvmService.instance.status();
+    if (!mounted) return;
+    setState(() {
+      _engineInfo = info;
+      _checking = false;
+    });
   }
 
   Future<void> _pickAudio() async {
@@ -99,11 +64,7 @@ class _HomePageState extends State<HomePage> {
       if (picked == null) return;
       final bytes = await picked.readAsBytes();
       if (bytes.isEmpty) {
-        _showMessage('That audio file is empty.');
-        return;
-      }
-      if (bytes.length > 30 * 1024 * 1024) {
-        _showMessage('Audio must be 30 MiB or smaller.');
+        _showMessage('That audio file is empty or unreadable.');
         return;
       }
       if (!mounted) return;
@@ -142,17 +103,20 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
+    final classCount = _engineInfo?.numClasses ?? OfflineSvmService.numClasses;
+    final isReady = _engineInfo?.ready == true;
+
     return Scaffold(
       body: SafeArea(
         child: RefreshIndicator(
-          onRefresh: _checkHealth,
+          onRefresh: _checkEngine,
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
             children: [
-              _Header(online: _health != null, checking: _checking),
+              _Header(online: isReady, checking: _checking),
               const SizedBox(height: 18),
-              const _HeroCard(),
+              _HeroCard(speciesCount: classCount),
               const SizedBox(height: 18),
               _ActionRow(
                 busy: _picking,
@@ -160,11 +124,10 @@ class _HomePageState extends State<HomePage> {
                 onUpload: _pickAudio,
               ),
               const SizedBox(height: 18),
-              _ServerCard(
-                health: _health,
-                error: _healthError,
+              _EngineCard(
+                info: _engineInfo,
                 checking: _checking,
-                onRetry: _checkHealth,
+                onRetry: _checkEngine,
                 onOpenSettings: widget.onOpenSettings,
               ),
               const SizedBox(height: 26),
@@ -188,7 +151,8 @@ class _HomePageState extends State<HomePage> {
                           child: EmptyState(
                             icon: Icons.history_rounded,
                             title: 'No detections yet',
-                            message: 'Record a clip or upload an audio file to start identifying birds around you.',
+                            message:
+                                'Record a clip or upload an audio file to start identifying birds offline.',
                             actionLabel: 'Record now',
                             onAction: _openRecord,
                           ),
@@ -208,7 +172,8 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(height: 20),
               const InfoBanner(
-                message: 'Counts describe separate stretches of calling, not the number of individual birds.',
+                message:
+                    'Counts describe separate stretches of calling (>15s gap), not the exact number of individual birds.',
               ),
             ],
           ),
@@ -256,7 +221,7 @@ class _Header extends StatelessWidget {
                 ),
               ),
               Text(
-                'Maharashtra bird identification',
+                'Offline Maharashtra bird identification',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),
@@ -271,7 +236,9 @@ class _Header extends StatelessWidget {
 }
 
 class _HeroCard extends StatelessWidget {
-  const _HeroCard();
+  const _HeroCard({required this.speciesCount});
+
+  final int speciesCount;
 
   @override
   Widget build(BuildContext context) {
@@ -302,7 +269,7 @@ class _HeroCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
+                const Text(
                   'Listen. Identify. Discover.',
                   style: TextStyle(
                     color: Colors.white,
@@ -314,7 +281,7 @@ class _HeroCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Detect the birds of Maharashtra from any recording, with timestamps for every call.',
+                  'Detect the birds of Maharashtra completely offline, with timestamps and bout counts for every call.',
                   style: TextStyle(
                     color: Colors.white.withValues(alpha: 0.9),
                     height: 1.45,
@@ -325,10 +292,10 @@ class _HeroCard extends StatelessWidget {
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
-                  children: const [
-                    _HeroTag(label: '68 species'),
-                    _HeroTag(label: 'Timestamps'),
-                    _HeroTag(label: 'Multi-species'),
+                  children: [
+                    _HeroTag(label: '$speciesCount species'),
+                    const _HeroTag(label: '100% Offline'),
+                    const _HeroTag(label: 'Multi-species'),
                   ],
                 ),
               ],
@@ -407,17 +374,15 @@ class _ActionRow extends StatelessWidget {
   }
 }
 
-class _ServerCard extends StatelessWidget {
-  const _ServerCard({
-    required this.health,
-    required this.error,
+class _EngineCard extends StatelessWidget {
+  const _EngineCard({
+    required this.info,
     required this.checking,
     required this.onRetry,
     required this.onOpenSettings,
   });
 
-  final HealthStatus? health;
-  final String? error;
+  final OfflineEngineInfo? info;
   final bool checking;
   final VoidCallback onRetry;
   final VoidCallback onOpenSettings;
@@ -434,11 +399,11 @@ class _ServerCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(Icons.dns_outlined, size: 20, color: scheme.primary),
+                Icon(Icons.offline_bolt_outlined, size: 20, color: scheme.primary),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'BirdEar server',
+                    'On-device Dual-SVM engine',
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w800,
                     ),
@@ -446,13 +411,13 @@ class _ServerCard extends StatelessWidget {
                 ),
                 TextButton(
                   onPressed: onOpenSettings,
-                  child: const Text('Settings'),
+                  child: const Text('Details'),
                 ),
               ],
             ),
             const SizedBox(height: 4),
             Text(
-              SettingsService.instance.baseUrl,
+              'BirdNET v2.4 (1024-D) + Recording & Window RBF SVMs',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant,
               ),
@@ -465,14 +430,14 @@ class _ServerCard extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               Text(
-                'Checking server connection...',
+                'Loading offline models...',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),
               ),
-            ] else if (error != null) ...[
+            ] else if (info?.error != null) ...[
               Text(
-                error!,
+                info!.error!,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: scheme.error,
                   height: 1.4,
@@ -482,29 +447,17 @@ class _ServerCard extends StatelessWidget {
               TextButton.icon(
                 onPressed: onRetry,
                 icon: const Icon(Icons.refresh_rounded),
-                label: const Text('Retry connection'),
+                label: const Text('Retry initialization'),
               ),
-            ] else if (health != null) ...[
+            ] else if (info != null && info!.ready) ...[
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  _StatChip(label: '${health!.nClasses} species'),
-                  _StatChip(
-                    label: '${health!.nWithBirdnetScores} BirdNET scores',
-                  ),
-                  if (health!.params['w_birdnet'] != null)
-                    _StatChip(
-                      label: 'w ${_shortNumber(health!.params['w_birdnet'])}',
-                    ),
-                  if (health!.params['t_high'] != null)
-                    _StatChip(
-                      label: 't_high ${_shortNumber(health!.params['t_high'])}',
-                    ),
-                  if (health!.params['t_low'] != null)
-                    _StatChip(
-                      label: 't_low ${_shortNumber(health!.params['t_low'])}',
-                    ),
+                  _StatChip(label: '${info!.numClasses} species'),
+                  const _StatChip(label: '3072-D pooling'),
+                  const _StatChip(label: '15s / 6s window'),
+                  const _StatChip(label: '15s bout gap'),
                 ],
               ),
             ],
@@ -512,14 +465,6 @@ class _ServerCard extends StatelessWidget {
         ),
       ),
     );
-  }
-
-  static String _shortNumber(dynamic value) {
-    if (value is num) {
-      if (value == value.roundToDouble()) return value.toInt().toString();
-      return value.toStringAsFixed(2);
-    }
-    return value.toString();
   }
 }
 
@@ -562,10 +507,12 @@ class _RecentTile extends StatelessWidget {
     final top = result.speciesDetected.isEmpty
         ? null
         : result.speciesDetected.first;
-    final title = top?.species ?? 'No confident detection';
+    final title = top != null
+        ? formatSpeciesName(top.species)
+        : 'No confident detection';
     final subtitle = top == null
         ? formatShortDate(result.analyzedAt)
-        : '${result.speciesDetected.length} species · ${formatShortDate(result.analyzedAt)}';
+        : '${result.speciesDetected.length} species · ${result.totalApproximateCount} est. count · ${formatShortDate(result.analyzedAt)}';
 
     return Card(
       child: InkWell(

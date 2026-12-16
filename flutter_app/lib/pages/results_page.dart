@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/audio_input.dart';
 import '../models/detection_result.dart';
-import '../services/api_service.dart';
+import '../services/offline_svm_service.dart';
 import '../services/history_service.dart';
 import '../utils/formatters.dart';
 import '../widgets/audio_player_card.dart';
@@ -27,7 +27,6 @@ class ResultsPage extends StatefulWidget {
 }
 
 class _ResultsPageState extends State<ResultsPage> {
-  final ApiService _api = ApiService();
 
   DetectionResult? _result;
   String? _error;
@@ -54,7 +53,7 @@ class _ResultsPageState extends State<ResultsPage> {
       _result = null;
     });
     try {
-      final result = await _api.predict(input);
+      final result = await OfflineSvmService.instance.predict(input);
       if (!mounted) return;
       setState(() {
         _result = result;
@@ -64,12 +63,6 @@ class _ResultsPageState extends State<ResultsPage> {
         _saved = true;
         await HistoryService.instance.add(result);
       }
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _error = error.message;
-      });
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -407,7 +400,7 @@ class _SummaryCard extends StatelessWidget {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      _SummaryTag(label: top.species),
+                      _SummaryTag(label: formatSpeciesName(top.species)),
                       _SummaryTag(
                         label: '${formatPercent(top.confidence)} confidence',
                       ),

@@ -38,3 +38,15 @@ flutter_app/.flutter-plugins-dependencies
 flutter_app/.packages
 flutter_app/.pub-cache/
 flutter_app/.pub/
+
+# Additional local workspace artifacts
+.env
+peers_unlabelled/
+apply_update4.sh
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.m4a
+*.onnx
+!flutter_app/assets/models/*.onnx

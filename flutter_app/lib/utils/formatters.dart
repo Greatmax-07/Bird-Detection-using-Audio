@@ -53,3 +53,7 @@ class DateUtils {
     return DateTime(value.year, value.month, value.day);
   }
 }
+
+String formatSpeciesName(String raw) {
+  return raw.replaceAll("_", " ").trim();
+}
